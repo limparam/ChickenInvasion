@@ -1,0 +1,11 @@
+# Portable build (attached to GitHub Releases because of the 100 MB file limit)
+ChickenInvasion.html
+
+# Unused archived models (not part of the build)
+assets/models_unused/
+
+# Python / OS junk
+__pycache__/
+*.pyc
+Thumbs.db
+.DS_Store

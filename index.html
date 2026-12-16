@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Chicken Invasion</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='36' r='20' fill='%23c94b2b'/%3E%3Ccircle cx='42' cy='22' r='11' fill='%23e6dcc8'/%3E%3Cpolygon points='50,22 62,25 50,28' fill='%23e8b45a'/%3E%3Ccircle cx='39' cy='12' r='4' fill='%23c94b2b'/%3E%3Ccircle cx='44' cy='20' r='2' fill='%23101513'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="game-root">
+  <canvas id="game-canvas" aria-label="Игровое поле"></canvas>
+
+  <div id="vignette"></div>
+  <div id="damage-flash"></div>
+  <div id="low-health"></div>
+  <div id="mush-tint"></div>
+  <div id="grain"></div>
+
+  <!-- ================= HUD ================= -->
+  <div id="hud" class="hidden" aria-hidden="true">
+    <div id="hud-top">
+      <div id="score-block" class="hud-panel">
+        <div class="hud-caption">ОЧКИ</div>
+        <div id="score">0</div>
+        <div id="feathers-line">ПЕРЬЯ <b id="feathers">0</b></div>
+        <div id="combo-wrap"><span id="combo">x1</span><div id="combo-track"><div id="combo-fill"></div></div></div>
+      </div>
+
+      <div id="objective-block">
+        <div id="objective">Найдите печати в лесу</div>
+        <div id="objective-sub">Печати: 0 / 3</div>
+        <div id="boss-bar" class="hidden">
+          <div id="boss-name">СТРАЖ</div>
+          <div id="boss-track"><div id="boss-fill"></div></div>
+        </div>
+      </div>
+
+      <div id="compass-block" class="hud-panel">
+        <div id="compass">
+          <div id="compass-strip"></div>
+          <div id="compass-markers"></div>
+          <div id="compass-center"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="hud-bottom">
+      <div id="vitals" class="hud-panel">
+        <div class="vital-row">
+          <span class="vital-icon">♥</span>
+          <div class="vital-track"><div id="health-fill"></div><span id="health-text">100</span></div>
+        </div>
+        <div class="vital-row">
+          <span class="vital-icon armor">▣</span>
+          <div class="vital-track armor-track"><div id="armor-fill"></div><span id="armor-text">0</span></div>
+        </div>
+      </div>
+
+      <div id="weapon-block" class="hud-panel">
+        <div id="weapon-name">СЛУЖЕБНЫЙ ПИСТОЛЕТ</div>
+        <div id="ammo-line"><span id="ammo-mag">6</span><span id="ammo-sep">/</span><span id="ammo-reserve">∞</span></div>
+        <div id="weapon-slots"></div>
+        <div id="consumables">
+          <span class="cons"><b>G</b> ГРАНАТЫ <i id="grenade-count">0</i></span>
+          <span class="cons"><b>F</b> МИНЫ <i id="mine-count">0</i></span>
+          <span class="cons"><b>H</b> АПТЕЧКИ <i id="medkit-count">0</i></span>
+        </div>
+      </div>
+    </div>
+
+    <div id="buffs"></div>
+    <div id="notifications"></div>
+    <div id="killfeed"></div>
+    <div id="interact-prompt" class="hidden"><b>E</b> <span id="interact-text">Войти в портал</span></div>
+    <div id="objectives-list" class="hidden"></div>
+    <div id="damage-directions"></div>
+
+    <div id="map-overlay" class="hidden">
+      <div class="map-modal">
+        <div class="map-head"><h3>КАРТА ЛЕСА</h3><span id="map-stats"></span></div>
+        <canvas id="map-canvas" width="560" height="560"></canvas>
+        <div class="map-legend">
+          <span><i class="lg-player"></i>ГНОМ</span>
+          <span><i class="lg-sigil"></i>ПЕЧАТЬ</span>
+          <span><i class="lg-portal"></i>ПОРТАЛ</span>
+          <span><i class="lg-cabin"></i>ИЗБУШКА</span>
+          <span><i class="lg-bridge"></i>МОСТ</span>
+          <span><i class="lg-mush"></i>ГРИБ</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="crosshair">
+      <i class="ch ch-t"></i><i class="ch ch-b"></i><i class="ch ch-l"></i><i class="ch ch-r"></i>
+      <div id="hitmarker"></div>
+      <div id="reload-ring"><svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="16"></circle><circle id="reload-arc" cx="20" cy="20" r="16"></circle></svg></div>
+    </div>
+
+    <div id="hit-numbers"></div>
+    <div id="scope-overlay" class="hidden"></div>
+    <div id="hint-bar">WASD — идти · SHIFT — бег · ЛКМ — огонь · ПКМ — прицел · R — перезарядка · 1–9/0, Q, колесо — всё оружие · G/F/H — граната/мина/аптечка · E — верстак/портал · TAB — задачи · M — карта · N — звук · ESC — пауза</div>
+  </div>
+
+  <!-- ================= MAIN MENU ================= -->
+  <div id="menu" class="screen">
+    <div class="menu-shade"></div>
+    <div class="menu-content">
+      <div class="eyebrow">Рассвет. Лес. Перья.</div>
+      <h1 class="game-title"><span>CHICKEN</span><span class="title-accent">INVASION</span></h1>
+      <p class="tagline">Ты — маленький гном. Они — большие, злые и очень хорошо вооружённые.<br>Найди три печати, разбуди портал под корнями древнего древа и уйди живым.</p>
+      <div class="menu-actions">
+        <button id="btn-start" class="btn btn-primary"><span>ВОЙТИ В ЛЕС</span></button>
+        <button id="btn-bestiary" class="btn">БЕСТИАРИЙ</button>
+        <button id="btn-armory" class="btn">АРСЕНАЛ</button>
+        <button id="btn-scores" class="btn">ТАБЛИЦА РЕКОРДОВ</button>
+        <button id="btn-settings" class="btn">НАСТРОЙКИ</button>
+      </div>
+      <div class="menu-foot">
+        <span>ПЕРЕДВИЖЕНИЕ <b>WASD</b></span>
+        <span>БЕГ <b>SHIFT</b></span>
+        <span>ПРЫЖОК <b>SPACE</b></span>
+        <span>ОГОНЬ <b>ЛКМ</b></span>
+        <span>ПРИЦЕЛ <b>ПКМ</b></span>
+        <span>ОРУЖИЕ <b>1–9, 0 / Q / КОЛЕСО</b></span>
+        <span>ГРАНАТЫ / МИНЫ / АПТЕЧКА <b>G / F / H</b></span>
+        <span>КАРТА / ЗВУК <b>M / N</b></span>
+      </div>
+      <div class="menu-note">Наушники рекомендуются. Звук леса и бой — важнее, чем кажется.</div>
+      <details class="asset-credits">
+        <summary>АВТОРЫ И ЛИЦЕНЗИИ</summary>
+        <p>Куры/петухи CDmir — CC0; оружие Chicken Hunt — MIT. Модели Sketchfab (все CC BY 4.0):</p>
+        <ul>
+            <li><a href="https://sketchfab.com/3d-models/ww2-german-mp40-submachine-gun-1fde696fbae7424e98155f7f400eac86" target="_blank" rel="noopener">MP40</a> — Army_boy; <a href="https://sketchfab.com/3d-models/ak47-game-ready-ac8ae1d6b6de4dadb09827fd8f21508f" target="_blank" rel="noopener">AK-47</a> — Temoor; <a href="https://sketchfab.com/3d-models/ak47-831519a097d84e079fd8bc4b15e5b57d" target="_blank" rel="noopener">Ak47</a> — wburton</li>
+          <li><a href="https://sketchfab.com/3d-models/ak74-gp-25-bb70f3814f6a463cb269c787233f8b2a" target="_blank" rel="noopener">Ak74 gp-25</a> — Groomba; <a href="https://sketchfab.com/3d-models/minigun-m-134-2961cd5d09844921b045761108956470" target="_blank" rel="noopener">Minigun M-134</a> — Nik Vega; <a href="https://sketchfab.com/3d-models/m1911-pistol-80a0b8a6c4314da4a7b3a7cfe6cec1d4" target="_blank" rel="noopener">M1911 pistol</a> — e.belous</li>
+          <li><a href="https://sketchfab.com/3d-models/rpg-7-6c8683f0dbc04d75b610a2e656e639a8" target="_blank" rel="noopener">RPG-7</a> — paolinorenzo; <a href="https://sketchfab.com/3d-models/naval-cannon-18th-century-english-style-d93798b2ee5d443fbc37ea9d46c38b23" target="_blank" rel="noopener">Naval Cannon</a> — Kingy; <a href="https://sketchfab.com/3d-models/mg42-325abbe1c6614dd58480db5557c4c7a2" target="_blank" rel="noopener">MG42</a> — AlbertoGalindo3D</li>
+          <li><a href="https://sketchfab.com/3d-models/m1-garand-f42dd67e3f224bd29e9ba83ddb5cbc7c" target="_blank" rel="noopener">M1 Garand</a> — billyA; <a href="https://sketchfab.com/3d-models/tactical-pump-action-shotgun-game-ready-4k-pbr-fee8dc96638d462f9340f79bc9e09709" target="_blank" rel="noopener">Pump-action shotgun</a> — Ace 3D; <a href="https://sketchfab.com/3d-models/double-barrel-shotgun-c42f322705d343f290d30b13c42c1402" target="_blank" rel="noopener">Double-barrel shotgun</a> — Pieter Ferreira</li>
+          <li><a href="https://sketchfab.com/3d-models/sci-fi-assault-rifle-laser-blaster-f730872e1ee843e9a3934e9e3f6719c0" target="_blank" rel="noopener">Sci Fi Laser Rifle</a> — Artem Goyko</li>
+          <li><a href="https://sketchfab.com/3d-models/fps-arms-remington-shotgun-e68ef617fe8a48cca8610d016ffd5881" target="_blank" rel="noopener">FPS Arms Remington</a> (используются только руки/предплечья; исходные руки DJMaesen, Remington 870 tris09) — Cransh, CC BY 4.0</li>
+          <li><a href="https://sketchfab.com/3d-models/turkey-rigged-eb134287d1b548bb86148f6fb0c50352" target="_blank" rel="noopener">Turkey (Rigged)</a> — Dreaming In Alternation 27; <a href="https://sketchfab.com/3d-models/realistic-brown-chicken-hen-game-ready-asset-43f9097171404f3cadce8b5fea33ce95" target="_blank" rel="noopener">Brown hen</a> — 3Dima; <a href="https://sketchfab.com/3d-models/canada-goose-d32e8f0c49a04dccbfdeb3593649197d" target="_blank" rel="noopener">Canada goose</a> — Oregon State University Ecampus</li>
+        </ul>
+        <p><a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>. Полный список аудио- и прочих лицензий — в README проекта.</p>
+      </details>
+    </div>
+  </div>
+
+  <!-- ================= BESTIARY ================= -->
+  <div id="bestiary-panel" class="screen hidden">
+    <div class="menu-shade"></div>
+    <div class="modal modal-wide bestiary-modal">
+      <div class="modal-head">
+        <div>
+          <h2 class="modal-title">БЕСТИАРИЙ</h2>
+          <p class="modal-sub">Полевые заметки. Написаны до того, как заметили кур.</p>
+        </div>
+        <button id="btn-bestiary-close" class="btn-close" aria-label="Закрыть">✕</button>
+      </div>
+      <div id="bestiary-grid" class="bestiary-grid"></div>
+    </div>
+  </div>
+
+  <!-- ================= ARMORY ================= -->
+  <div id="armory-panel" class="screen hidden">
+    <div class="menu-shade"></div>
+    <div class="modal modal-wide armory-modal">
+      <div class="modal-head">
+        <div>
+          <h2 class="modal-title">АРСЕНАЛ</h2>
+          <p class="modal-sub">Гномья оружейная. Всё, что можно найти в лесу и чем потом стрелять. Описания писали второпях, пока куры не видят.</p>
+        </div>
+        <button id="btn-armory-close" class="btn-close" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="armory-tip">Оружие подбирается автоматически при приближении — весь арсенал всегда с собой, лишние дубликаты разбираются на перья · у миномёта, ВОГ-25 и корабельной пушки есть маркер падения и радиус взрыва</div>
+      <div id="armory-grid" class="armory-grid"></div>
+    </div>
+  </div>
+
+  <!-- ================= WORKBENCH ================= -->
+  <div id="workbench-panel" class="screen hidden">
+    <div class="menu-shade"></div>
+    <div class="modal modal-wide workbench-modal">
+      <div class="modal-head">
+        <div>
+          <h2 class="modal-title">ВЕРСТАК</h2>
+          <p class="modal-sub">Гномья смекалка против куриного упорства. Улучшения действуют до конца вылазки.</p>
+        </div>
+        <button id="btn-workbench-close" class="btn-close" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="workbench-bar"><span>ПЕРЬЯ: <b id="workbench-feathers">0</b></span><span class="workbench-hint">Перья падают с каждой побеждённой птицы. Верстак есть в лагере и в избушках.</span></div>
+      <div id="workbench-list" class="workbench-grid"></div>
+      <div class="menu-actions end-actions">
+        <button id="btn-workbench-continue" class="btn btn-primary">ВЕРНУТЬСЯ В ЛЕС</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= PAUSE ================= -->
+  <div id="pause" class="screen hidden">
+    <div class="menu-shade"></div>
+    <div class="modal">
+      <h2 class="modal-title">ПЕРЕДЫШКА</h2>
+      <p class="modal-sub">Лес ждёт. Куры не ждут.</p>
+      <div class="menu-actions">
+        <button id="btn-resume" class="btn btn-primary">ПРОДОЛЖИТЬ</button>
+        <button id="btn-pause-bestiary" class="btn">БЕСТИАРИЙ</button>
+        <button id="btn-pause-armory" class="btn">АРСЕНАЛ</button>
+        <button id="btn-pause-settings" class="btn">НАСТРОЙКИ</button>
+        <button id="btn-restart" class="btn">НАЧАТЬ ЗАНОВО</button>
+        <button id="btn-menu" class="btn btn-ghost">В ГЛАВНОЕ МЕНЮ</button>
+      </div>
+      <div id="pause-stats" class="modal-stats"></div>
+    </div>
+  </div>
+
+  <!-- ================= SETTINGS ================= -->
+  <div id="settings" class="screen hidden">
+    <div class="menu-shade"></div>
+    <div class="modal modal-wide">
+      <div class="modal-head">
+        <h2 class="modal-title">НАСТРОЙКИ</h2>
+        <button id="btn-settings-close" class="btn-close" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="settings-grid">
+        <label class="setting-row">
+          <span>Чувствительность мыши <em id="sens-val">1.0</em></span>
+          <input id="set-sens" type="range" min="0.2" max="3" step="0.05" value="1">
+        </label>
+        <label class="setting-row">
+          <span>Громкость звука <em id="vol-val">80%</em></span>
+          <input id="set-vol" type="range" min="0" max="1" step="0.05" value="0.8">
+        </label>
+        <label class="setting-row">
+          <span>Громкость музыки <em id="mus-val">65%</em></span>
+          <input id="set-music" type="range" min="0" max="1" step="0.05" value="0.65">
+        </label>
+        <label class="setting-row">
+          <span>Тряска камеры <em id="shake-val">100%</em></span>
+          <input id="set-shake" type="range" min="0" max="1" step="0.05" value="1">
+        </label>
+        <label class="setting-row">
+          <span>Угол обзора <em id="fov-val">74°</em></span>
+          <input id="set-fov" type="range" min="60" max="100" step="1" value="74">
+        </label>
+        <label class="setting-row">
+          <span>Сложность</span>
+          <select id="set-difficulty">
+            <option value="easy">Лёгкая (для спокойной прогулки)</option>
+            <option value="normal" selected>Обычная</option>
+            <option value="hard">Тяжёлая (куры не прощают)</option>
+          </select>
+        </label>
+        <label class="setting-row">
+          <span>Качество графики</span>
+          <select id="set-quality">
+            <option value="low">Низкое (слабое железо)</option>
+            <option value="medium" selected>Среднее</option>
+            <option value="high">Высокое</option>
+          </select>
+        </label>
+        <label class="setting-row setting-check">
+          <span>Прицел переключателем (ПКМ)</span>
+          <input id="set-aimtoggle" type="checkbox">
+        </label>
+        <label class="setting-row setting-check">
+          <span>Покачивание камеры от грибов</span>
+          <input id="set-sway" type="checkbox" checked>
+        </label>
+        <label class="setting-row setting-check">
+          <span>Кровь и расчленёнка</span>
+          <input id="set-gore" type="checkbox" checked>
+        </label>
+        <label class="setting-row setting-check">
+          <span>Показывать подсказки</span>
+          <input id="set-hints" type="checkbox" checked>
+        </label>
+        <label class="setting-row setting-check">
+          <span>Инвертировать мышь по Y</span>
+          <input id="set-invert" type="checkbox">
+        </label>
+        <label class="setting-row setting-check">
+          <span>Лес дня (один сид на сутки)</span>
+          <input id="set-daily" type="checkbox">
+        </label>
+      </div>
+      <div class="settings-hint">Настройки сохраняются автоматически в этом браузере.</div>
+    </div>
+  </div>
+
+  <!-- ================= HIGH SCORES ================= -->
+  <div id="scores-panel" class="screen hidden">
+    <div class="menu-shade"></div>
+    <div class="modal modal-wide">
+      <div class="modal-head">
+        <h2 class="modal-title">ТАБЛИЦА РЕКОРДОВ</h2>
+        <button id="btn-scores-close" class="btn-close" aria-label="Закрыть">✕</button>
+      </div>
+      <div id="scores-table-wrap"></div>
+      <p class="modal-sub" id="scores-empty">Пока никто не выбрался. Может быть, ты первый?</p>
+    </div>
+  </div>
+
+  <!-- ================= END SCREEN ================= -->
+  <div id="end" class="screen hidden">
+    <div class="menu-shade"></div>
+    <div class="modal modal-wide end-modal">
+      <div class="end-head">
+        <div id="end-kicker">ЛЕС ОТПУСТИЛ ТЕБЯ</div>
+        <h2 id="end-title" class="modal-title">ПОБЕГ</h2>
+        <div id="end-quote">Портал закрылся за спиной. Но куры запомнили твоё лицо.</div>
+      </div>
+      <div class="end-grid">
+        <div class="end-breakdown">
+          <div class="break-row"><span>Очки за бой</span><b id="end-combat">0</b></div>
+          <div class="break-row"><span>Печати</span><b id="end-sigils">0</b></div>
+          <div class="break-row"><span>Бонус за время</span><b id="end-timebonus">0</b></div>
+          <div class="break-row"><span>Бонус за здоровье</span><b id="end-healthbonus">0</b></div>
+          <div class="break-row total"><span>ИТОГО</span><b id="end-score">0</b></div>
+          <div class="end-stats" id="end-stats"></div>
+          <div id="new-record" class="new-record hidden">НОВЫЙ РЕКОРД</div>
+          <div id="name-entry" class="name-entry">
+            <label for="player-name">ВПИШИ ИМЯ В ЛЕТОПИСЬ</label>
+            <div class="name-row">
+              <input id="player-name" maxlength="12" autocomplete="off" spellcheck="false" placeholder="ГНОМ">
+              <button id="btn-save-score" class="btn btn-primary btn-small">СОХРАНИТЬ</button>
+            </div>
+          </div>
+        </div>
+        <div class="end-board">
+          <h3>ЛУЧШИЕ ИЗ ГНОМОВ</h3>
+          <div id="end-scores"></div>
+        </div>
+      </div>
+      <div class="menu-actions end-actions">
+        <button id="btn-again" class="btn btn-primary">ЕЩЁ РАЗ</button>
+        <button id="btn-endless" class="btn hidden">ПРОДОЛЖИТЬ ОХОТУ</button>
+        <button id="btn-end-menu" class="btn btn-ghost">В ГЛАВНОЕ МЕНЮ</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= LOADING ================= -->
+  <div id="loading" class="screen">
+    <div class="loading-inner">
+      <div class="loading-title">CHICKEN INVASION</div>
+      <div class="loading-bar"><div id="loading-fill"></div></div>
+      <div id="loading-text">ПРОБУЖДАЕМ ЛЕС…</div>
+    </div>
+  </div>
+
+  <div id="fatal" class="hidden"></div>
+</div>
+
+<script src="vendor/three.min.js"></script>
+<script src="vendor/GLTFLoader.js"></script>
+<script src="vendor/SkeletonUtils.js"></script>
+<script src="js/ambient.js"></script>
+<script src="js/utils.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/models.js"></script>
+<script src="js/birds.js"></script>
+<script src="js/hdassets.js"></script>
+<script src="js/effects.js"></script>
+<script src="js/world.js"></script>
+<script src="js/combat.js"></script>
+<script src="js/enemies.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>
