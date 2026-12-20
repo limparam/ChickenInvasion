@@ -610,7 +610,7 @@
         // bridge detour
         if(this.bridgeTarget && this.flying<=0){
           const b=this.bridgeTarget;
-          const ax=Math.sin(b.angle), az=Math.cos(b.angle);
+          const ax=-Math.sin(b.angle), az=Math.cos(b.angle);
           const along=(this.pos.x-b.x)*ax+(this.pos.z-b.z)*az;
           if(!this.bridgeSide) this.bridgeSide=Math.sign(along)||1;
           let tx,tz;
@@ -639,7 +639,8 @@
             const nb=CI.World.nearestBridge(this.pos.x,this.pos.z);
             if(nb.b && nb.dist<24){
               this.bridgeTarget=nb.b; this.bridgePhase='approach';
-              this.bridgeSide=Math.sign((this.pos.x-nb.b.x)*Math.sin(nb.b.angle)+(this.pos.z-nb.b.z)*Math.cos(nb.b.angle))||1;
+              const bax=-Math.sin(nb.b.angle), baz=Math.cos(nb.b.angle);
+              this.bridgeSide=Math.sign((this.pos.x-nb.b.x)*bax+(this.pos.z-nb.b.z)*baz)||1;
             } else if(this.flyCd<=0){
               this.flying=1.7; this.flyProgress=0; this.flyLift=0;
               CI.Audio.sfx('wing',{pos:this.pos,gain:0.8});
@@ -648,7 +649,8 @@
             const nb=CI.World.nearestBridge(this.pos.x,this.pos.z);
             if(nb.b && nb.dist<85){
               this.bridgeTarget=nb.b; this.bridgePhase='approach';
-              this.bridgeSide=Math.sign((this.pos.x-nb.b.x)*Math.sin(nb.b.angle)+(this.pos.z-nb.b.z)*Math.cos(nb.b.angle))||1;
+              const bax=-Math.sin(nb.b.angle), baz=Math.cos(nb.b.angle);
+              this.bridgeSide=Math.sign((this.pos.x-nb.b.x)*bax+(this.pos.z-nb.b.z)*baz)||1;
             } else { moveX=0; moveZ=0; }
           }
         }

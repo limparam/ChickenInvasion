@@ -14,6 +14,14 @@
   let sunSprite=null, sunCore=null;
   let updateTime=0, campfire=null;
   let rainGeo=null, rainMesh=null, rainDrops=[];
+  // 1 m water coverage grid built from the actual river mesh ribbon, so
+  // "is water" never depends on low-lying dry terrain far from rivers.
+  const WGRID_MIN=-240, WGRID_STEP=1, WGRID_N=480;
+  let waterGrid=new Uint8Array(WGRID_N*WGRID_N);
+  function riverCurve(riv){
+    if(!riv._curve) riv._curve=new THREE.CatmullRomCurve3(riv.p.map(p=>new THREE.Vector3(p[0],0,p[1])),false,'catmullrom',0.3);
+    return riv._curve;
+  }
   const tmpV=new THREE.Vector3();
   const tmpV2=new THREE.Vector3();
 
@@ -73,14 +81,14 @@
     for(const riv of W.rivers){
       const d=riverDistance(x,z,riv);
       const core=riv.width*0.55;
-      const blend=blendFn(core,core+8,d);
+      const blend=blendFn(core,core+4.5,d);
       if(blend>0) h=U.lerp(h,-0.92,blend);
     }
     return h;
   }
   function blendFn(edge0,edge1,x){ const t=U.clamp((x-edge0)/(edge1-edge0),0,1); return 1-t*t*(3-2*t); }
   function baseHeight(x,z){
-    let h=carveRivers(x,z,rawHeight(x,z));
+    let h=rawHeight(x,z);
     for(const c of W.clearings){
       const d=Math.hypot(x-c.x,z-c.z);
       if(d<c.r+10){
@@ -88,35 +96,46 @@
         h=U.lerp(c.y,h,t);
       }
     }
-    return h;
+    // Carve rivers after flattening clearings so rivers always stay real
+    // water channels near sigils/camp instead of being filled by a clearing.
+    return carveRivers(x,z,h);
   }
   W.baseHeight=baseHeight;
+  function bridgeLocal(b,x,z){
+    const dx=x-b.x, dz=z-b.z;
+    const c=b.c!==undefined?b.c:Math.cos(-b.angle);
+    const s=b.s!==undefined?b.s:Math.sin(-b.angle);
+    return [dx*c-dz*s, dx*s+dz*c];
+  }
+  function bridgeProfileY(b,lz){
+    const t=U.clamp(lz/b.length+0.5,0,1);
+    return b.yMinus+(b.yPlus-b.yMinus)*t+b.arch*Math.sin(Math.PI*t);
+  }
+  W.bridgeProfileY=bridgeProfileY;
   W.height=function(x,z){
     for(const b of W.bridges){
-      const dx=x-b.x, dz=z-b.z;
-      const c=Math.cos(-b.angle), s=Math.sin(-b.angle);
-      const lx=dx*c-dz*s, lz=dx*s+dz*c;
-      if(Math.abs(lx)<b.width*0.5 && Math.abs(lz)<b.length*0.5) return b.deckY;
+      const q=bridgeLocal(b,x,z);
+      if(Math.abs(q[0])<b.width*0.5 && Math.abs(q[1])<b.length*0.5) return bridgeProfileY(b,q[1]);
     }
     return baseHeight(x,z);
   };
-  W.inWater=function(x,z){
-    if(W.height(x,z)>W.waterY-0.02) return false;
-    return baseHeight(x,z)<W.waterY-0.05;
-  };
+  W.inWater=function(x,z){ return W.isWaterAt(x,z); };
   W.getBridgeAt=function(x,z){
     for(const b of W.bridges){
-      const dx=x-b.x, dz=z-b.z;
-      const c=Math.cos(-b.angle), s=Math.sin(-b.angle);
-      const lx=dx*c-dz*s, lz=dx*s+dz*c;
-      if(Math.abs(lx)<b.width*0.5 && Math.abs(lz)<b.length*0.5) return b;
+      const q=bridgeLocal(b,x,z);
+      if(Math.abs(q[0])<b.width*0.5 && Math.abs(q[1])<b.length*0.5) return b;
     }
     return null;
   };
   W.isWaterAt=function(x,z){
     if(W.getBridgeAt(x,z)) return false;
-    return baseHeight(x,z)<W.waterY-0.06;
+    const gi=Math.floor((x-WGRID_MIN)/WGRID_STEP);
+    const gj=Math.floor((z-WGRID_MIN)/WGRID_STEP);
+    if(gi<0||gj<0||gi>=WGRID_N||gj>=WGRID_N) return false;
+    if(!waterGrid[gj*WGRID_N+gi]) return false;
+    return baseHeight(x,z) < W.waterY - 0.02;
   };
+  W.waterGrid=waterGrid;
   W.nearestBridge=function(x,z){
     let best=null,bd=1e9;
     for(const b of W.bridges){
@@ -127,10 +146,8 @@
   };
   function inBridge(x,z,pad=0){
     for(const b of W.bridges){
-      const dx=x-b.x, dz=z-b.z;
-      const c=Math.cos(-b.angle), s=Math.sin(-b.angle);
-      const lx=dx*c-dz*s, lz=dx*s+dz*c;
-      if(Math.abs(lx)<b.width*0.5+pad && Math.abs(lz)<b.length*0.5+pad) return true;
+      const q=bridgeLocal(b,x,z);
+      if(Math.abs(q[0])<b.width*0.5+pad && Math.abs(q[1])<b.length*0.5+pad) return true;
     }
     return false;
   }
@@ -536,20 +553,47 @@
 
   function buildWater(){
     W.waterMats=[];
+    waterGrid.fill(0);
+    const surf=W.waterY+0.02;
+    function pointInTri(px,pz,ax,az,bx,bz,cx,cz){
+      const d1=(px-bx)*(az-bz)-(ax-bx)*(pz-bz);
+      const d2=(px-cx)*(bz-cz)-(bx-cx)*(pz-cz);
+      const d3=(px-ax)*(cz-az)-(cx-ax)*(pz-az);
+      const hasNeg=(d1<0)||(d2<0)||(d3<0), hasPos=(d1>0)||(d2>0)||(d3>0);
+      return !(hasNeg&&hasPos);
+    }
+    function markWaterQuad(p0,p1,p2,p3){
+      const minX=Math.min(p0[0],p1[0],p2[0],p3[0]), maxX=Math.max(p0[0],p1[0],p2[0],p3[0]);
+      const minZ=Math.min(p0[1],p1[1],p2[1],p3[1]), maxZ=Math.max(p0[1],p1[1],p2[1],p3[1]);
+      const i0=Math.max(0,Math.floor((minX-WGRID_MIN)/WGRID_STEP));
+      const i1=Math.min(WGRID_N-1,Math.floor((maxX-WGRID_MIN)/WGRID_STEP));
+      const j0=Math.max(0,Math.floor((minZ-WGRID_MIN)/WGRID_STEP));
+      const j1=Math.min(WGRID_N-1,Math.floor((maxZ-WGRID_MIN)/WGRID_STEP));
+      for(let j=j0;j<=j1;j++){
+        const pz=WGRID_MIN+(j+0.5)*WGRID_STEP;
+        for(let i=i0;i<=i1;i++){
+          const px=WGRID_MIN+(i+0.5)*WGRID_STEP;
+          if(pointInTri(px,pz,p0[0],p0[1],p1[0],p1[1],p2[0],p2[1]) ||
+             pointInTri(px,pz,p0[0],p0[1],p2[0],p2[1],p3[0],p3[1])){
+            waterGrid[j*WGRID_N+i]=1;
+          }
+        }
+      }
+    }
     for(let r=0;r<W.rivers.length;r++){
       const riv=W.rivers[r];
-      const curve=new THREE.CatmullRomCurve3(riv.p.map(p=>new THREE.Vector3(p[0],0,p[1])),false,'catmullrom',0.3);
+      const curve=riverCurve(riv);
       const N=Math.max(40,Math.floor(curve.getLength()/3));
       const pos=[],uv=[],idx=[];
       const sections=[];
-      const surfaceY=W.waterY+0.02;
+      const maxBank=riv.width*0.5+3.4;
       function bankWidth(p,nx,nz,side){
-        let lo=0,hi=riv.width*0.5+14;
+        let lo=0,hi=maxBank;
         const heightAt=d=>baseHeight(p.x+nx*d*side,p.z+nz*d*side);
-        if(heightAt(hi)<surfaceY) return hi;
+        if(heightAt(hi)<surf) return hi;
         for(let k=0;k<11;k++){
           const mid=(lo+hi)*0.5;
-          if(heightAt(mid)<surfaceY) lo=mid; else hi=mid;
+          if(heightAt(mid)<surf) lo=mid; else hi=mid;
         }
         return U.clamp((lo+hi)*0.5,riv.width*0.3,hi);
       }
@@ -562,92 +606,231 @@
         const s=sections[i],prev=sections[Math.max(0,i-1)],next=sections[Math.min(N,i+1)];
         const left=(prev.left+2*s.left+next.left)*0.25;
         const right=(prev.right+2*s.right+next.right)*0.25;
-        pos.push(s.p.x+s.nx*left,surfaceY,s.p.z+s.nz*left, s.p.x-s.nx*right,surfaceY,s.p.z-s.nz*right);
+        pos.push(s.p.x+s.nx*left,surf,s.p.z+s.nz*left, s.p.x-s.nx*right,surf,s.p.z-s.nz*right);
         uv.push(0,s.dist/8, 1,s.dist/8);
         if(i<N){ const a=i*2; idx.push(a,a+1,a+2,a+1,a+3,a+2); }
+      }
+      for(let i=0;i<N;i++){
+        const o=i*6, o2=(i+1)*6;
+        const L0=[pos[o],pos[o+2]], R0=[pos[o+3],pos[o+5]];
+        const L1=[pos[o2],pos[o2+2]], R1=[pos[o2+3],pos[o2+5]];
+        markWaterQuad(L0,R0,R1,L1);
       }
       const geo=new THREE.BufferGeometry();
       geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
       geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
       geo.setIndex(idx); geo.computeVertexNormals();
-       const mat=new THREE.MeshStandardMaterial({map:CI.TEX.water,transparent:true,opacity:0.74,roughness:0.52,metalness:0.06,color:0x829e9a,depthWrite:false,side:THREE.DoubleSide});
+      const mat=new THREE.MeshStandardMaterial({map:CI.TEX.water,transparent:true,opacity:0.74,roughness:0.52,metalness:0.06,color:0x829e9a,depthWrite:false,side:THREE.DoubleSide});
       const mesh=new THREE.Mesh(geo,mat); mesh.renderOrder=1; scene.add(mesh);
       W.waterMats.push({mat,mesh});
       // dark riverbed overlay
       const bed=new THREE.Mesh(geo.clone(),new THREE.MeshStandardMaterial({color:0x1c2a28,roughness:1,transparent:true,opacity:0.5,depthWrite:false,side:THREE.DoubleSide}));
-       bed.position.y=-0.94; bed.renderOrder=0; scene.add(bed);
+      bed.position.y=-0.94; bed.renderOrder=0; scene.add(bed);
     }
   }
 
-  function makeBridge(x,z,angle,length,width){
-    const e1x=x+Math.sin(angle)*length/2, e1z=z+Math.cos(angle)*length/2;
-    const e2x=x-Math.sin(angle)*length/2, e2z=z-Math.cos(angle)*length/2;
-    const deckY=Math.max(0.9,baseHeight(e1x,e1z),baseHeight(e2x,e2z))+0.42;
-    const b={x,z,angle,length,width,deckY};
+  // ------------------------------------------------------------
+  // Bridges: placed automatically across the river curves, perpendicular
+  // to the flow, with landings on dry banks and a gentle arched profile.
+  // ------------------------------------------------------------
+  function planBridge(rivIdx,param,jitter,width,kind){
+    const riv=W.rivers[rivIdx];
+    const curve=riverCurve(riv);
+    const target=param+jitter;
+    const sampleT=t=>{
+      const p=curve.getPoint(t);
+      const tan=curve.getTangent(t);
+      let tx=tan.x, tz=tan.z;
+      const tl=Math.hypot(tx,tz)||1; tx/=tl; tz/=tl;
+      let ax=-tz, az=tx;
+      if(rivIdx===0){ if(az<0){ ax=-ax; az=-az; } }
+      else { if(ax<0){ ax=-ax; az=-az; } }
+      const bankDist=sign=>{
+        const maxSpan=riv.width*0.5+3.4+4; // river ribbon half-width + a little landing
+        let dry=0;
+        for(let d=0.5;d<=maxSpan;d+=0.5){
+          const h=baseHeight(p.x+ax*sign*d, p.z+az*sign*d);
+          if(h>W.waterY+0.4){ dry+=0.5; if(dry>=1.5) return d; }
+          else dry=0;
+        }
+        return maxSpan;
+      };
+      const dPlus=bankDist(1), dMinus=bankDist(-1);
+      const margin=2.2;
+      const eP={x:p.x+ax*(dPlus+margin), z:p.z+az*(dPlus+margin)};
+      const eM={x:p.x-ax*(dMinus+margin), z:p.z-az*(dMinus+margin)};
+      const length=Math.hypot(eP.x-eM.x,eP.z-eM.z);
+      const cx=(eP.x+eM.x)/2, cz=(eP.z+eM.z)/2;
+      const ux=(eP.x-eM.x)/length, uz=(eP.z-eM.z)/length;
+      const angle=Math.atan2(-ux,uz);
+      const yPlus=Math.max(baseHeight(eP.x,eP.z)+0.14, W.waterY+0.06);
+      const yMinus=Math.max(baseHeight(eM.x,eM.z)+0.14, W.waterY+0.06);
+      const avg=(yPlus+yMinus)/2;
+      const arch=0.26+Math.max(0,W.waterY+0.7-avg);
+      return {
+        x:cx, z:cz, angle, length, width, kind:kind||null,
+        ax:ux, az:uz, c:Math.cos(-angle), s:Math.sin(-angle),
+        yPlus, yMinus, arch, deckY:Math.max(yPlus,yMinus)+arch, group:null,
+        _valid: baseHeight(p.x,p.z)<W.waterY-0.14 && length>7 &&
+          Math.hypot(eP.x,eP.z)<W.boundsRadius-1 && Math.hypot(eM.x,eM.z)<W.boundsRadius-1
+      };
+    };
+    // Pick the nearest point on the river to the target parameter; if the
+    // channel is shallow/dry there, slide along the river by a few metres.
+    const shifts=[0,16,-16,32,-32,48,-48];
+    let chosen=null;
+    for(const sh of shifts){
+      const want=target+sh;
+      const N=260;
+      let bestT=0, bestDiff=1e9;
+      for(let i=0;i<=N;i++){
+        const t=i/N, p=curve.getPoint(t);
+        const val=rivIdx===0?p.x:p.z;
+        const diff=Math.abs(val-want);
+        if(diff<bestDiff){ bestDiff=diff; bestT=t; }
+      }
+      const cand=sampleT(bestT);
+      if(cand._valid){ chosen=cand; break; }
+      if(!chosen) chosen=cand;
+    }
+    delete chosen._valid;
+    const b=chosen;
     W.bridges.push(b);
+    if(kind){
+      if(kind==='main') W.mainBridge=b;
+      else if(kind==='left') W.leftBridge=b;
+      else if(kind==='rightSouth') W.rightSouthBridge=b;
+      else if(kind==='rightNorth') W.rightNorthBridge=b;
+    }
     return b;
   }
 
   function buildBridgeVisual(b){
     const g=new THREE.Group();
-    g.position.set(b.x,b.deckY,b.z); g.rotation.y=-b.angle;
-    const wood=new THREE.MeshStandardMaterial({map:CI.TEX.bark,color:0x4a301b,roughness:0.95,metalness:0.0});
+    g.position.set(b.x,0,b.z); g.rotation.y=-b.angle;
+    const wood=new THREE.MeshStandardMaterial({map:CI.TEX.bark,color:0x4a301b,roughness:0.95,metalness:0});
     const darkWood=new THREE.MeshStandardMaterial({color:0x24170d,roughness:0.95});
-    // deck
-    const deck=new THREE.Mesh(new THREE.BoxGeometry(b.width,0.13,b.length),wood);
-    deck.receiveShadow=true; deck.castShadow=true; g.add(deck);
-    // planks
-    for(let z=-b.length/2+0.36;z<b.length/2;z+=0.5){
-      const pl=new THREE.Mesh(new THREE.BoxGeometry(b.width*0.98,0.035,0.42),wood);
-      pl.position.set(0,0.085,z); pl.receiveShadow=true; g.add(pl);
-    }
-    // rails and posts
-    for(const side of [-1,1]){
-      const rail=new THREE.Mesh(new THREE.BoxGeometry(0.12,0.16,b.length),darkWood);
-      rail.position.set(side*(b.width/2-0.12),0.95,0); rail.castShadow=true; g.add(rail);
-      for(let z=-b.length/2+0.5;z<=b.length/2-0.2;z+=1.6){
-        const post=new THREE.Mesh(new THREE.BoxGeometry(0.12,1.05,0.12),darkWood);
-        post.position.set(side*(b.width/2-0.12),0.47,z); post.castShadow=true; g.add(post);
-      }
-      const midrail=new THREE.Mesh(new THREE.BoxGeometry(0.07,0.07,b.length),darkWood);
-      midrail.position.set(side*(b.width/2-0.12),0.55,0); g.add(midrail);
-    }
-    // supports
-    for(const z of [-b.length*0.3,b.length*0.3]){
+    const deckTopY=t=>b.yMinus+(b.yPlus-b.yMinus)*t+b.arch*Math.sin(Math.PI*t);
+    const segs=Math.max(8,Math.round(b.length/1.5));
+    const dz=b.length/segs;
+    for(let i=0;i<segs;i++){
+      const z=-b.length/2+(i+0.5)*dz;
+      const t=(i+0.5)/segs;
+      const y=deckTopY(t);
+      const deck=new THREE.Mesh(new THREE.BoxGeometry(b.width,0.14,dz+0.06),wood);
+      deck.position.set(0,y-0.02,z); deck.castShadow=true; deck.receiveShadow=true; g.add(deck);
+      const seam=new THREE.Mesh(new THREE.BoxGeometry(b.width*0.98,0.025,0.07),darkWood);
+      seam.position.set(0,y+0.055,z-dz*0.5); g.add(seam);
       for(const side of [-1,1]){
-        const post=new THREE.Mesh(new THREE.CylinderGeometry(0.18,0.24,b.deckY+1.2,7),darkWood);
-        post.position.set(side*(b.width*0.32),-(b.deckY+1.2)/2,z); post.castShadow=true; g.add(post);
+        const rx=side*(b.width*0.5-0.13);
+        const rail=new THREE.Mesh(new THREE.BoxGeometry(0.11,0.13,dz+0.08),darkWood);
+        rail.position.set(rx,y+0.94,z); rail.castShadow=true; g.add(rail);
+        const mid=new THREE.Mesh(new THREE.BoxGeometry(0.06,0.07,dz+0.08),darkWood);
+        mid.position.set(rx,y+0.55,z); g.add(mid);
+        if(i%2===0){
+          const post=new THREE.Mesh(new THREE.BoxGeometry(0.13,1.02,0.13),darkWood);
+          post.position.set(rx,y+0.48,z-dz*0.3); post.castShadow=true; g.add(post);
+        }
       }
     }
-    // lanterns at both entrances make bridges visible through the fog
-    for(const side of [-1,1]){
-      const post=new THREE.Mesh(new THREE.CylinderGeometry(0.06,0.08,1.7,6),darkWood);
-      post.position.set(side*(b.width*0.5-0.35),0.85,-b.length*0.5+0.4); post.castShadow=true; g.add(post);
-      const lamp=new THREE.Mesh(new THREE.BoxGeometry(0.18,0.22,0.18),CI.Models.basic(0xffb15a));
-      lamp.position.set(side*(b.width*0.5-0.35),1.75,-b.length*0.5+0.4); g.add(lamp);
-      const gl=CI.Models.glowSprite(0xffb15a,1.6,0.5);
-      gl.position.set(side*(b.width*0.5-0.35),1.75,-b.length*0.5+0.4); g.add(gl);
+    for(const t of [0.24,0.5,0.76]){
+      const z=-b.length/2+b.length*t;
+      const y=deckTopY(t);
+      const len=Math.max(1.2,y+2.2);
+      for(const side of [-1,1]){
+        const post=new THREE.Mesh(new THREE.CylinderGeometry(0.17,0.23,len,7),darkWood);
+        post.position.set(side*(b.width*0.32),y-len*0.5-0.05,z); post.castShadow=true; g.add(post);
+      }
     }
+    for(const end of [-1,1]){
+      const t=end>0?1-0.45/b.length:0.45/b.length;
+      const y=deckTopY(t)+0.03;
+      const z=end*(b.length*0.5-0.45);
+      for(const side of [-1,1]){
+        const px=side*(b.width*0.5-0.34);
+        const post=new THREE.Mesh(new THREE.CylinderGeometry(0.055,0.075,1.35,6),darkWood);
+        post.position.set(px,y+0.67,z); post.castShadow=true; g.add(post);
+        const lamp=new THREE.Mesh(new THREE.BoxGeometry(0.17,0.21,0.17),CI.Models.basic(0xffb15a));
+        lamp.position.set(px,y+1.42,z); g.add(lamp);
+        const cap=new THREE.Mesh(new THREE.ConeGeometry(0.12,0.09,6),darkWood);
+        cap.position.set(px,y+1.57,z); g.add(cap);
+        const gl=CI.Models.glowSprite(0xffb15a,1.35,0.45);
+        gl.position.set(px,y+1.42,z); g.add(gl);
+      }
+    }
+    mergeStaticGroup(g);
     scene.add(g);
-    W.bridges[W.bridges.indexOf(b)].group=g;
+    b.group=g;
   }
 
   function buildBridges(){
     W.bridges.length=0;
-    W.bridgeSpecs=[
-      [W.bridgeMainX||0,W.bridgeMainZ||-75,0,22,6.0],
-      [W.bridgeLeftX||-98,W.bridgeLeftZ||-72,0,18,5.2],
-      [W.bridgeRightX||94,W.bridgeRightZ||-74,Math.PI/2,19,5.2]
+    W.mainBridge=null; W.leftBridge=null; W.rightSouthBridge=null; W.rightNorthBridge=null;
+    const rng=U.makeRng((W.mapSeed+4242)>>>0);
+    // river 0 flows west-east around z≈-75
+    const river0=[
+      {param:W.bridgeMainX||0, jitter:0, width:6.1, kind:'main'},
+      {param:W.bridgeLeftX||-98, jitter:0, width:5.8, kind:'left'},
+      {param:-182, jitter:4, width:5.5},
+      {param:-140, jitter:4, width:5.6},
+      {param:-48, jitter:5, width:5.7},
+      {param:46, jitter:5, width:5.7},
+      {param:138, jitter:5, width:5.9, kind:'rightNorth'},
+      {param:184, jitter:3, width:5.5}
     ];
-    for(const s of W.bridgeSpecs) makeBridge(...s);
+    // river 1 flows north-south around x≈93
+    const river1=[
+      {param:168, jitter:4, width:5.5},
+      {param:112, jitter:5, width:5.7},
+      {param:58, jitter:4, width:5.7},
+      {param:6, jitter:3, width:6.0, kind:'rightSouth'},
+      {param:-42, jitter:4, width:5.7},
+      {param:-122, jitter:5, width:5.8},
+      {param:-174, jitter:3, width:5.5}
+    ];
+    for(const s of river0) planBridge(0,s.param,(rng()*2-1)*s.jitter,s.width,s.kind);
+    for(const s of river1) planBridge(1,s.param,(rng()*2-1)*s.jitter,s.width,s.kind);
+    W.bridgeSpecs=W.bridges.map(b=>[b.x,b.z,b.angle,b.length,b.width]);
     for(const b of W.bridges) buildBridgeVisual(b);
   }
 
+  function bridgePathPoints(b,fromX,fromZ){
+    const ext=1.6;
+    const eP={x:b.x+b.ax*(b.length*0.5+ext), z:b.z+b.az*(b.length*0.5+ext)};
+    const eM={x:b.x-b.ax*(b.length*0.5+ext), z:b.z-b.az*(b.length*0.5+ext)};
+    const cP={x:b.x+b.ax*(b.length*0.28), z:b.z+b.az*(b.length*0.28)};
+    const cM={x:b.x-b.ax*(b.length*0.28), z:b.z-b.az*(b.length*0.28)};
+    const dP=Math.hypot(eP.x-fromX,eP.z-fromZ), dM=Math.hypot(eM.x-fromX,eM.z-fromZ);
+    if(dP<=dM) return [[eP.x,eP.z],[cP.x,cP.z],[cM.x,cM.z],[eM.x,eM.z]];
+    return [[eM.x,eM.z],[cM.x,cM.z],[cP.x,cP.z],[eP.x,eP.z]];
+  }
+
   function buildPaths(){
-    const main=[[0,26],[7,12],[-4,-4],[4,-20],[-2,-36],[W.bridgeMainX||0,W.bridgeMainZ||-75],[-5,-105],[2,-133],[-3,-158],[W.portalX||0,W.portalZ||-177]];
-    const left=[[-2,-34],[-28,-42],[-58,-50],[-80,-63],[W.bridgeLeftX||-98,W.bridgeLeftZ||-72],[-118,-74],[(W.sigilPositions[0]||{}).x||-145,(W.sigilPositions[0]||{}).z||-71]];
-    const right=[[2,-29],[28,-39],[56,-49],[77,-62],[W.bridgeRightX||94,W.bridgeRightZ||-74],[116,-85],[(W.sigilPositions[1]||{}).x||145,(W.sigilPositions[1]||{}).z||-98]];
-    const back=[[0,24],[-14,48],[-26,82],[-39,119],[(W.sigilPositions[2]||{}).x||-48,(W.sigilPositions[2]||{}).z||154]];
+    const sig0=W.sigilPositions[0]||{x:-145,z:-60};
+    const sig1=W.sigilPositions[1]||{x:145,z:-104};
+    const sig2=W.sigilPositions[2]||{x:-48,z:154};
+    const main=[[0,26],[7,12],[-4,-4],[4,-19],[-2,-35],[-4,-52]];
+    if(W.mainBridge){
+      const prev=main[main.length-1];
+      main.push(...bridgePathPoints(W.mainBridge,prev[0],prev[1]));
+    }
+    main.push([-5,-104],[2,-133],[-3,-158],[W.portalX||0,W.portalZ||-177]);
+    // west trail to sigil 0 stays on the camp side of the horizontal river
+    const left=[[-2,-34],[-26,-43],[-58,-52],[-88,-56],[-112,-55],[sig0.x,sig0.z]];
+    // east trail to sigil 1: south bridge over the vertical river, then
+    // the north-east bridge over the horizontal river
+    const right=[[2,10],[26,16],[56,11]];
+    if(W.rightSouthBridge){
+      const prev=right[right.length-1];
+      right.push(...bridgePathPoints(W.rightSouthBridge,prev[0],prev[1]));
+    }
+    right.push([118,4],[130,-22],[134,-48]);
+    if(W.rightNorthBridge){
+      const prev=right[right.length-1];
+      right.push(...bridgePathPoints(W.rightNorthBridge,prev[0],prev[1]));
+    }
+    right.push([143,-92],[sig1.x,sig1.z]);
+    const back=[[0,24],[-14,48],[-26,82],[-39,119],[sig2.x,sig2.z]];
     W.paths.push(main,left,right,back);
     buildPathRibbon(main,3.1);
     buildPathRibbon(left,2.4);
@@ -1605,9 +1788,8 @@
     W.terrainOffsetZ=rng.range(-230,230);
     W.portalX=rng.range(-12,12);
     W.portalZ=-177+rng.range(-8,8);
-    W.bridgeMainX=rng.range(-4,4); W.bridgeMainZ=-75+rng.range(-4,4);
-    W.bridgeLeftX=-98+rng.range(-7,7); W.bridgeLeftZ=-72+rng.range(-5,5);
-    W.bridgeRightX=94+rng.range(-6,6); W.bridgeRightZ=-74+rng.range(-5,5);
+    W.bridgeMainX=rng.range(-4,4); W.bridgeMainZ=-75;
+    W.bridgeLeftX=-98+rng.range(-7,7); W.bridgeLeftZ=-72;
     W.sigilPositions=[
       {x:-145+rng.range(-9,9),z:-53+rng.range(-7,7)},
       {x:145+rng.range(-9,9),z:-104+rng.range(-8,8)},
@@ -1622,6 +1804,8 @@
     ];
     for(const c of W.clearings) c.y=rawHeight(c.x,c.z);
     W.colliders=[]; W.sigils=[]; W.paths=[]; W.bridges=[]; W.cabins=[];
+    W.mainBridge=null; W.leftBridge=null; W.rightSouthBridge=null; W.rightNorthBridge=null;
+    waterGrid.fill(0);
     W.waterMats=[]; W.shadowMesh=null; W.treePositions=[];
     campfire=null;
     mistSprites=[]; moteData=[]; leafData=[]; grassMeshes=[]; grassShaders=[]; grassMats=[];

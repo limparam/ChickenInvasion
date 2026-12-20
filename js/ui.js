@@ -750,7 +750,7 @@
     // bridges
     for(const b of CI.World.bridges||[]){
       if(!isExplored(b.x,b.z)) continue;
-      ctx.save(); ctx.translate(X(b.x),Z(b.z)); ctx.rotate(-b.angle);
+      ctx.save(); ctx.translate(X(b.x),Z(b.z)); ctx.rotate(Math.PI/2+b.angle);
       ctx.fillStyle='#8ec9e8';
       ctx.fillRect(-b.length*scale*0.5,-Math.max(2,b.width*scale*0.5),b.length*scale,Math.max(4,b.width*scale));
       ctx.restore();
