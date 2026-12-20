@@ -325,6 +325,15 @@
       cm.skinning=true;
       birdMatCache.set(key,cm); return cm;
     }
+    // goose neck/head and cheek patches: Canada goose stays charcoal+white,
+    // snow goose gets a clean white neck instead of being tinted like body feathers
+    if(srcMat.name==='Neck'||srcMat.name==='Cheek'){
+      const light=['white','white_turkey','cream','cornish'].includes(style.recolor);
+      const col=srcMat.name==='Neck' ? (light ? 0xe9e4d8 : 0x242220) : (light ? 0xf3eee4 : 0xe9e3d5);
+      const nm=new THREE.MeshStandardMaterial({color:col,roughness:srcMat.name==='Neck'?0.78:0.86,metalness:0.02});
+      nm.skinning=true; nm.side=THREE.DoubleSide;
+      birdMatCache.set(key,nm); return nm;
+    }
     const m=srcMat.clone();
     m.skinning=true;
     m.side=THREE.DoubleSide;
