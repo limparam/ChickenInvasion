@@ -324,6 +324,7 @@
         this.barY=model.targetH*1.12;
         this.idlePeck=U.rand(2,7);
         this.animState='idle';
+        this.tauntT=0;
       }
        this.root=model.root;
        if(T.fatScale){
@@ -406,6 +407,7 @@
         if(this.rageGlow) this.rageGlow.material.opacity=0.55;
         CI.game.notify(this.T.name+' В ЯРОСТИ',false);
         CI.Audio.sfx('squawk',{pos:this.pos,gain:0.8,pitch:0.8});
+        if(this.model && this.model.playTaunt){ this.tauntT=0.75; this.model.playTaunt(); }
       }
       this.hp-=amount;
       this.flash=0.12;
@@ -423,6 +425,7 @@
           CI.game.notify(this.T.name+' В ЯРОСТИ', true, true);
         }
         CI.Audio.sfx('gobble_hurt',{pos:this.pos,gain:1.2,pitch:0.8});
+        if(this.model && this.model.playTaunt){ this.tauntT=1.35; this.model.playTaunt(); }
       }
       // blood / feathers
       if(CI.game.settings.gore){
@@ -685,11 +688,32 @@
       if(this.real){
         this.root.position.y=this.pos.y+(this.flyLift||0);
         this.idlePeck-=dt;
-        if(this.windup>0){
-          if(this.animState!=='attack'){ this.animState='attack'; if(this.T.kind==='turkey'&&this.model.playScream) this.model.playScream(); else this.model.playPeck(); }
+        if(this.tauntT>0) this.tauntT-=dt;
+        const attacking=this.windup>0 || this.burst>0;
+        if(this.tauntT>0){
+          // hold the rage/crow clip briefly while the rest of the AI keeps working
+        } else if(this.flying>0){
+          if(this.animState!=='flap'){
+            this.animState='flap';
+            if(this.model.playFlap) this.model.playFlap();
+            else if(this.model.playPeck) this.model.playPeck();
+          }
+        } else if(attacking){
+          if(this.animState!=='attack'){
+            this.animState='attack';
+            if(this.model.playShoot) this.model.playShoot();
+            else if(this.T.kind==='turkey'&&this.model.playScream) this.model.playScream();
+            else this.model.playPeck();
+          }
         } else if(this.moving && this.spawnT<=0){
-          if(this.animState!=='walk'){ this.animState='walk'; this.model.playWalk(U.clamp(this.speed/3.2,0.7,1.75)); }
-          else { const a=this.model.actions.walk; if(a) a.timeScale=U.clamp(this.speed/3.2,0.7,1.75); }
+          const moveSpeed=U.clamp(this.speed/3.2,0.7,1.75);
+          if(this.speed>=3.3 && this.model.playRun && this.model.actions && this.model.actions.run){
+            if(this.animState!=='run'){ this.animState='run'; this.model.playRun(moveSpeed); }
+            else { const a=this.model.actions.run; if(a) a.timeScale=moveSpeed; }
+          } else {
+            if(this.animState!=='walk'){ this.animState='walk'; this.model.playWalk(moveSpeed); }
+            else { const a=this.model.actions.walk; if(a) a.timeScale=moveSpeed; }
+          }
         } else {
           if(this.animState!=='idle'){ this.animState='idle'; this.model.playIdle(); }
           if(this.idlePeck<=0){ this.idlePeck=U.rand(4,10); this.model.playPeck(); }
@@ -959,6 +983,7 @@
       const gunGain=this.isBoss?1.0:(this.isElite?0.8:0.58);
       if(sfx==='squawk') CI.Audio.sfx('squawk',{pos:this.pos,gain:gunGain});
       else CI.Audio.sfx(sfx,{pos:this.pos,gain:gunGain});
+      if(this.real && this.model && this.model.playShoot && !(this.tauntT>0)) this.model.playShoot();
       this.muzzleFlash();
       if(this.sightLine) this.sightLine.visible=false;
     }

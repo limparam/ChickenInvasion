@@ -142,7 +142,8 @@
 
 ## Что внутри
 
-- Реалистичные анимированные модели кур, петухов, индеек и гусей (CC0 / CC BY 4.0) с перекраской под породы.
+- **Новые боевые модели кур, петухов и наседок** (~0,9–1,0 МБ, ~13 тыс. треугольников) с текстурой оперения, бронёй, портупеей и анимациями: бег, стрельба, смерть, взлёт, клевание, кукареканье. Созданы процедурно в Blender 5.3 через rust-blender-mcp; перекрашиваются под все породы, оружие крепится тем же способом, что и раньше.
+- Анимированные модели гусей (CC BY 4.0) и перекраска под породы; всего 34 типа птиц в бестиарии.
 - Настоящие PBR-модели оружия: M1911, MP40, M1 Garand, AK-74 с ГП-25, дробовики, MG42, миниган M134, миномёт M224, РПГ-7, лазерная винтовка, корабельная пушка.
 - Процедурный лес: холмы, реки, мосты, избушки с интерьером, лагерь с костром и верстаком; погода и время суток выбираются сидом.
 - Ролевой состав волн: тяжёлые стрелки, снайперы и штурмовики выходят вместе с обычными курами. Во время боя со стражем обычные волны на паузе, а Гоблер зовёт подмогу редко и по одной птице.
@@ -191,7 +192,7 @@ py -m http.server 8713 --bind 127.0.0.1
 │  ├─ utils.js             математика, генерация геометрии, утилиты
 │  └─ ambient.js           встроенный звук леса
 ├─ assets/
-│  ├─ models/              18 используемых GLB-моделей
+│  ├─ models/              17 используемых GLB-моделей
 │  ├─ sounds/              28 звуковых сэмплов
 │  └─ music/               3 боевых трека
 ├─ vendor/                 Three.js, GLTFLoader, SkeletonUtils
@@ -217,7 +218,6 @@ py -m http.server 8713 --bind 127.0.0.1
 - **[Double Barrel Shotgun](https://sketchfab.com/3d-models/double-barrel-shotgun-c42f322705d343f290d30b13c42c1402)** — Pieter Ferreira, CC BY 4.0.
 - **[Sci Fi Assault rifle laser blaster](https://sketchfab.com/3d-models/sci-fi-assault-rifle-laser-blaster-f730872e1ee843e9a3934e9e3f6719c0)** — Artem Goyko, CC BY 4.0.
 - **FPS Arms Remington** (исходные руки/предплечья) — Cransh; исходные руки DJMaesen, Remington 870 tris09, CC BY 4.0.
-- **[Turkey (Rigged)](https://sketchfab.com/3d-models/turkey-rigged-eb134287d1b548bb86148f6fb0c50352)** — Dreaming In Alternation 27, CC BY 4.0.
 - **[Realistic Brown Chicken Hen](https://sketchfab.com/3d-models/realistic-brown-chicken-hen-game-ready-asset-43f9097171404f3cadce8b5fea33ce95)** — 3Dima, CC BY 4.0.
 - **[Canada Goose](https://sketchfab.com/3d-models/canada-goose-d32e8f0c49a04dccbfdeb3593649197d)** — Oregon State University Ecampus, CC BY 4.0.
 - **[Ak47](https://sketchfab.com/3d-models/ak47-831519a097d84e079fd8bc4b15e5b57d)** — wburton, CC BY 4.0.

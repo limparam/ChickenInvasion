@@ -36,11 +36,10 @@
     wyandotte:{realModel:'chicken',recolor:'buff',targetH:1.28},
     speckled:{realModel:'chicken',recolor:'white',targetH:1.24},
     copper:{realModel:'rooster',recolor:'red',targetH:1.31},
-    henRealistic:{realModel:'hen',recolor:'natural',targetH:1.28},
-    // The old hen-walkcycle model was too cartoonish; the white rifle-hen
-    // now reuses the realistic brown hen mesh bleached white.
-    henWalk:{realModel:'hen',recolor:'white',targetH:1.24},
-    wildTurkey:{realModel:'turkey',recolor:'natural',targetH:2.0,widthMul:1.08},
+    henRealistic:{realModel:'hen',recolor:'natural',targetH:1.28,modelYaw:0},
+    // Combat hen model faces +Z like the other authored birds.
+    henWalk:{realModel:'hen',recolor:'white',targetH:1.24,modelYaw:0},
+    wildTurkey:{realModel:'chicken',recolor:'bronze',targetH:2.0,widthMul:1.08,turkey:true},
     gooseCanada:{realModel:'goose',recolor:'natural',targetH:1.42},
     gooseSnow:{realModel:'goose',recolor:'white',targetH:1.45},
     bronze:{realModel:'chicken',recolor:'bronze',targetH:1.98,turkey:true,fanColor:0x715031,widthMul:1.32,headSkin:0x496777,wattle:0x9f4338},
@@ -57,7 +56,6 @@
   const BIRD_FILES={
     chicken:'assets/models/chicken.glb',
     rooster:'assets/models/rooster.glb',
-    turkey:'assets/models/turkey-rigged.glb',
     hen:'assets/models/hen-realistic.glb',
     goose:'assets/models/goose-canada.glb'
   };
@@ -88,7 +86,7 @@
     const fileKey=String(url||'').split('/').pop().replace(/\.[^.]+$/,'');
     const embedded=CI.ASSET_B64&&(CI.ASSET_B64[key]||CI.ASSET_B64[fileKey]);
     if(embedded) return Promise.resolve(b64ToBuffer(embedded));
-    return fetch(url,{cache:'force-cache'}).then(r=>{ if(!r.ok) throw new Error('HTTP '+r.status+' '+url); return r.arrayBuffer(); });
+    return fetch(url,{cache:'no-cache'}).then(r=>{ if(!r.ok) throw new Error('HTTP '+r.status+' '+url); return r.arrayBuffer(); });
   }
   function parseGLB(buffer){
     return new Promise((resolve,reject)=>{
@@ -322,8 +320,8 @@
     if(birdMatCache.has(key)) return birdMatCache.get(key);
     // the tiny comb/wattle faces get a clean red material, so body recolours stay clean
     if(srcMat.name==='Comb'||srcMat.name==='Material'){
-      const combColor=style.turkey?(style.headSkin||0x607a83):(style.recolor==='natural'?0xc93224:0xd24a38);
-      const cm=new THREE.MeshStandardMaterial({color:combColor,roughness:style.turkey?0.76:0.55,metalness:0.02});
+      const combColor=style.recolor==='natural'?0xc93224:0xd24a38;
+      const cm=new THREE.MeshStandardMaterial({color:combColor,roughness:0.55,metalness:0.02});
       cm.skinning=true;
       birdMatCache.set(key,cm); return cm;
     }
@@ -999,38 +997,52 @@
     const clipMap={};
     for(const clip of tpl.clips||[]){
       const n=clip.name.toLowerCase();
-      if(n==='walk'||n.includes('walkcycle')||n.includes('armatureaction')||(n.includes('walking')&&n.includes('spread'))) clipMap.walk=clip;
+      if(n==='run'||n.startsWith('run_')||n.includes('sprint')) clipMap.run=clip;
+      else if(n==='shoot'||n.startsWith('shoot')||n.includes('fire')||n.includes('attack')) clipMap.shoot=clip;
+      else if(n==='flap'||n.includes('flap')) clipMap.flap=clip;
+      else if(n==='taunt'||n.includes('taunt')||n.includes('strut')||n.includes('crow')) clipMap.taunt=clip;
+      else if(n==='walk'||n.includes('walkcycle')||n.includes('armatureaction')||(n.includes('walking')&&n.includes('spread'))) clipMap.walk=clip;
       else if(n==='idle'||n.includes('idle')||(n.includes('walking')&&n.includes('down'))||n.includes('head turn')) clipMap.idle=clip;
       else if(n==='idle2' && !clipMap.idle) clipMap.idle=clip;
       else if(n==='peck'||n==='peck2'||n==='peck3'){ if(!clipMap.peck) clipMap.peck=clip; }
       else if(n==='eat' && !clipMap.eat) clipMap.eat=clip;
-      else if(n==='death'||n==='death') clipMap.death=clip;
+      else if(n==='death') clipMap.death=clip;
       else if(n==='scream') clipMap.scream=clip;
     }
     const actions={};
     for(const [k,clip] of Object.entries(clipMap)){
       const a=mixer.clipAction(clip);
-      if(k==='peck'||k==='eat'||k==='death'||k==='scream'){ a.setLoop(THREE.LoopOnce,1); a.clampWhenFinished=true; }
+      if(k==='peck'||k==='eat'||k==='death'||k==='scream'||k==='shoot'||k==='taunt'){ a.setLoop(THREE.LoopOnce,1); a.clampWhenFinished=true; }
       actions[k]=a;
     }
     let current=null,proceduralClock=0,proceduralWalking=false,proceduralDead=false;
-    function play(name,fade=0.2,speed=1){
+    function play(name,fade=0.2,speed=1,restart=false){
       const a=actions[name];
       if(!a) return;
-      if(current===a){ a.timeScale=speed; return; }
-      a.reset(); a.timeScale=speed; a.enabled=true; a.setEffectiveWeight(1); a.play();
+      if(current===a){
+        if(restart){ a.reset(); a.enabled=true; a.setEffectiveWeight(1); a.play(); }
+        a.timeScale=speed; return;
+      }
+      a.paused=false; a.reset(); a.timeScale=speed; a.enabled=true; a.setEffectiveWeight(1); a.play();
       if(current) current.crossFadeTo(a,fade,false);
       current=a;
     }
     play('idle',0);
+    // New hand-authored combat birds already have their own comb, wattle,
+    // fan tail and harness, so the old synthetic turkey overlays (authored for
+    // the Sketchfab chicken skeleton) are skipped for those templates.
+    const combatTemplate=!!(tpl.clips&&tpl.clips.some(c=>{
+      const n=(c.name||'').toLowerCase();
+      return n==='shoot'||n==='run'||n==='taunt';
+    }));
     const model={
       root:outer, body:null, bodyMesh:null, head:headBone||inner, neck:inner, tail:null,
       legs:{'-1':new THREE.Object3D(),'1':new THREE.Object3D()}, wings:{'-1':new THREE.Object3D(),'1':new THREE.Object3D()},
       weapon:null,muzzle:null,bomb:null,style:st,styleId,isReal:true,inner,mixer,actions,play,
       headBone,headHeight:targetH*0.9,bodyRadius:targetH*0.34,headRadius:targetH*0.115,
-      // Only turkey variants built from a chicken base need the synthetic
-      // fan tail; authored chicken, turkey and goose models already have one.
-      targetH,fanTail:(st.turkey&&birdKey==='chicken')?addFanTail(outer,st,targetH):null
+      combatTemplate,
+      // Only legacy chicken-derived turkey variants need the synthetic fan tail.
+      targetH,fanTail:(st.turkey&&birdKey==='chicken'&&!combatTemplate)?addFanTail(outer,st,targetH):null
     };
     model.playIdle=()=>{
       proceduralWalking=false;
@@ -1042,9 +1054,24 @@
       if(actions.walk) actions.walk.paused=false;
       play('walk',.2,speed);
     };
+    model.playRun=(speed=1)=>{
+      proceduralWalking=true;
+      if(actions.run){ if(actions.walk) actions.walk.paused=true; play('run',.14,speed); }
+      else model.playWalk(speed);
+    };
     model.playPeck=()=>{ if(actions.peck){ play('peck',.12,1); } };
     model.playScream=()=>{ if(actions.scream) play('scream',.12,1); else if(actions.peck) play('peck',.12,1); };
-    model.playDeath=()=>{ if(actions.death) play('death',.12,1); else proceduralDead=true; };
+    model.playShoot=()=>{
+      if(actions.shoot) play('shoot',.05,1,true);
+      else if(actions.scream) play('scream',.08,1,true);
+      else if(actions.peck) play('peck',.06,1,true);
+    };
+    model.playFlap=()=>{ if(actions.flap) play('flap',.10,1); };
+    model.playTaunt=()=>{
+      if(actions.taunt) play('taunt',.10,1,true);
+      else if(actions.scream) play('scream',.10,1,true);
+    };
+    model.playDeath=()=>{ if(actions.death) play('death',.10,1,true); else proceduralDead=true; };
     model.update=(dt)=>{
       mixer.update(dt);
       if(!actions.walk){
@@ -1055,7 +1082,7 @@
         else inner.rotation.z=Math.sin(proceduralClock*0.55)*(proceduralWalking?0.022:0.006);
       }
     };
-    if(st.turkey) addTurkeyHead(outer,headBone,st,targetH);
+    if(st.turkey&&!combatTemplate) addTurkeyHead(outer,headBone,st,targetH);
 
     // Guns ride at chest height on a shoulder harness, yawed slightly
     // outboard: the muzzle still points at the player, but the side profile
